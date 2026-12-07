@@ -83,28 +83,8 @@ CallbackReturn PCLLocalization::on_activate(const rclcpp_lifecycle::State &)
   debug_pub_->on_activate();
   ndt_pose_pub_->on_activate();
 
-  if (set_initial_pose_) {
-    auto msg = std::make_shared<geometry_msgs::msg::PoseWithCovarianceStamped>();
-
-    msg->header.stamp = now();
-    msg->header.frame_id = global_frame_id_;
-    msg->pose.pose.position.x = initial_pose_x_;
-    msg->pose.pose.position.y = initial_pose_y_;
-    msg->pose.pose.position.z = initial_pose_z_;
-    msg->pose.pose.orientation.x = initial_pose_qx_;
-    msg->pose.pose.orientation.y = initial_pose_qy_;
-    msg->pose.pose.orientation.z = initial_pose_qz_;
-    msg->pose.pose.orientation.w = initial_pose_qw_;
-
-    // geometry_msgs::msg::PoseStamped::SharedPtr pose_stamped(new geometry_msgs::msg::PoseStamped);
-    // pose_stamped->header.stamp = msg->header.stamp;
-    // pose_stamped->header.frame_id = global_frame_id_;
-    // pose_stamped->pose = msg->pose.pose;
-    // path_ptr_->poses.push_back(*pose_stamped);
-
-    initialPoseReceived(msg);
-  }
-
+  // 地図を読んでから初期姿勢を入れる（初期姿勢を入れると最後の点群ですぐ合わせるので、先に入れると前の地図で合わせてしまう。
+  // localization_bringup の floor_manager が cleanup → configure → activate で地図を替えるとき）
   if (use_pcd_map_) {
     pcl::PointCloud<pcl::PointXYZI>::Ptr map_cloud_ptr(new pcl::PointCloud<pcl::PointXYZI>);
     pcl::io::loadPCDFile(map_path_, *map_cloud_ptr);
@@ -140,6 +120,28 @@ CallbackReturn PCLLocalization::on_activate(const rclcpp_lifecycle::State &)
     map_recieved_ = true;
   }
 
+  if (set_initial_pose_) {
+    auto msg = std::make_shared<geometry_msgs::msg::PoseWithCovarianceStamped>();
+
+    msg->header.stamp = now();
+    msg->header.frame_id = global_frame_id_;
+    msg->pose.pose.position.x = initial_pose_x_;
+    msg->pose.pose.position.y = initial_pose_y_;
+    msg->pose.pose.position.z = initial_pose_z_;
+    msg->pose.pose.orientation.x = initial_pose_qx_;
+    msg->pose.pose.orientation.y = initial_pose_qy_;
+    msg->pose.pose.orientation.z = initial_pose_qz_;
+    msg->pose.pose.orientation.w = initial_pose_qw_;
+
+    // geometry_msgs::msg::PoseStamped::SharedPtr pose_stamped(new geometry_msgs::msg::PoseStamped);
+    // pose_stamped->header.stamp = msg->header.stamp;
+    // pose_stamped->header.frame_id = global_frame_id_;
+    // pose_stamped->pose = msg->pose.pose;
+    // path_ptr_->poses.push_back(*pose_stamped);
+
+    initialPoseReceived(msg);
+  }
+
   RCLCPP_INFO(get_logger(), "Activating end");
   return CallbackReturn::SUCCESS;
 }
@@ -169,6 +171,13 @@ CallbackReturn PCLLocalization::on_cleanup(const rclcpp_lifecycle::State &)
   ndt_pose_pub_.reset();
   cloud_sub_.reset();
   imu_sub_.reset();
+  map_sub_.reset();
+
+  // configure → activate で地図と初期姿勢を入れ直すまで合わせない（前の地図・前の点群を残さない）
+  registration_.reset();
+  last_scan_ptr_.reset();
+  map_recieved_ = false;
+  initialpose_recieved_ = false;
 
   RCLCPP_INFO(get_logger(), "Cleaning Up end");
   return CallbackReturn::SUCCESS;
@@ -474,7 +483,8 @@ void PCLLocalization::imuReceived(const sensor_msgs::msg::Imu::ConstSharedPtr ms
 
 void PCLLocalization::cloudReceived(const sensor_msgs::msg::PointCloud2::ConstSharedPtr msg)
 {
-  if (!map_recieved_ || !initialpose_recieved_) {return;}
+  // msg が空：初期姿勢を入れたときに、まだ点群を 1 つも受けていない（起動直後・cleanup の後）
+  if (!msg || !map_recieved_ || !initialpose_recieved_) {return;}
 
   // ---- 時刻 ----
   // scan_time は TF の初期値を引く時刻と出力（pcl_pose / TF / ndt_pose）の stamp に使う（ndt_pose は EKF の観測時刻）。

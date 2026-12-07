@@ -27,6 +27,13 @@ TF `base_frame_id` -> LiDAR (static, used to convert the NDT result to `base_fra
 TF map -> `base_frame_id` (when `publish_tf` is true)  
 /initial_map (sensor_msgs/PointCloud2)(when `use_pcd_map` is true; down sampled by `map_viz_leaf_size`)  
 
+## Lifecycle
+
+The node is a lifecycle node (the launch configures and activates it). `on_activate` loads the PCD map (`map_path`) first and then sets the
+initial pose (`set_initial_pose`), so the first matching uses the new map. `on_cleanup` drops the map, the registration and the last scan, so
+cleanup -> configure -> activate reloads `map_path` and the initial pose without restarting the process
+(`floor_manager` of [localization_bringup](https://github.com/MaeharaTakumi/localization_bringup) switches the floor map this way; since 2026-12-07).
+
 ## params
 
 The values below are the defaults in the code. This package has no parameter file (`param/localization.yaml` was removed on 2026-11-11);
